@@ -6,7 +6,7 @@ import uuid
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from src.app.config.settings import get_settings
+from src.app.config.settings import LOCAL_FRONTEND_ORIGINS, get_settings
 from src.app.llm.service import NvidiaLLMService
 from src.app.llm.simulated import SimulatedLLMService
 from src.app.logging.logger import get_logger
@@ -86,6 +86,12 @@ async def websocket_endpoint(
     session_id: str | None = None,
 ) -> None:
     """WebSocket streaming endpoint for frontend clients."""
+    # Browsers do not enforce CORS for WebSockets. Reject untrusted origins.
+    # Non-browser local clients may omit Origin.
+    origin = websocket.headers.get("origin")
+    if origin is not None and origin not in LOCAL_FRONTEND_ORIGINS:
+        await websocket.close(code=1008)
+        return
     client_id = f"client_{uuid.uuid4().hex[:8]}"
     adapter = get_adapter()
 
@@ -94,12 +100,11 @@ async def websocket_endpoint(
         client_id=client_id,
         session_id=session_id,
     )
-    await adapter.handle_connect(
-        client_id=client_id,
-        initial_session_id=session_id,
-    )
-
     try:
+        await adapter.handle_connect(
+            client_id=client_id,
+            initial_session_id=session_id,
+        )
         while True:
             message = await websocket.receive()
             msg_type = message.get("type")
@@ -122,9 +127,8 @@ async def websocket_endpoint(
                     logger.warning("Invalid JSON message received from %s: %s", client_id, json_err)
     except WebSocketDisconnect:
         logger.info("Client %s disconnected from WebSocket", client_id)
-        await adapter.handle_disconnect(client_id=client_id, session_id=session_id)
-        await adapter.manager.disconnect(client_id=client_id, session_id=session_id)
     except Exception as e:
         logger.error("Error on WebSocket for client %s: %s", client_id, e)
+    finally:
         await adapter.handle_disconnect(client_id=client_id, session_id=session_id)
         await adapter.manager.disconnect(client_id=client_id, session_id=session_id)

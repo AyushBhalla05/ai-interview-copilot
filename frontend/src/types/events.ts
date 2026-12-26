@@ -57,6 +57,7 @@ export interface ClientActionMessage {
   session_id?: string | null
   job_role?: string
   transcript?: string
+  language?: string
 }
 
 export interface QuestionData {

@@ -119,6 +119,8 @@ export function useInterviewSession({
       handleLiveTranscript(transcript, isFinal)
     },
   })
+  const speechLanguageRef = useRef(speechLanguage)
+  speechLanguageRef.current = speechLanguage
 
   // Event handler for parsed backend messages
   const handleBackendEvent = useCallback((event: BackendEvent) => {
@@ -322,7 +324,11 @@ export function useInterviewSession({
         if (pendingStartSessionRoleRef.current) {
           const roleToStart = pendingStartSessionRoleRef.current
           pendingStartSessionRoleRef.current = null
-          socket.send(JSON.stringify({ action: 'START_SESSION', job_role: roleToStart }))
+          socket.send(JSON.stringify({
+            action: 'START_SESSION',
+            job_role: roleToStart,
+            language: speechLanguageRef.current,
+          }))
         } else if (sessionIdRef.current) {
           setSessionState('LISTENING')
           setIsListening(true)
@@ -401,6 +407,7 @@ export function useInterviewSession({
         sendMessage({
           action: 'START_SESSION',
           job_role: selectedRole,
+          language: speechLanguageRef.current,
         })
       } else {
         pendingStartSessionRoleRef.current = selectedRole

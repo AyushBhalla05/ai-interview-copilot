@@ -49,7 +49,7 @@ def main():
     if not is_port_open(8000):
         print("• Starting FastAPI Backend on port 8000...", flush=True)
         backend_proc = subprocess.Popen(
-            [venv_py, "-m", "uvicorn", "src.app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"],
+            [venv_py, "-m", "uvicorn", "src.app.main:app", "--host", "127.0.0.1", "--port", "8000"],
             cwd=project_root,
             creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
         )

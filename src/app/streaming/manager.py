@@ -55,7 +55,8 @@ class ConnectionManager:
         """Remove a client connection from active registries."""
         async with self._lock:
             self._active_connections.pop(client_id, None)
-            sid = session_id or self._client_sessions.pop(client_id, None)
+            bound_sid = self._client_sessions.pop(client_id, None)
+            sid = bound_sid or session_id
             if sid and sid in self._session_clients:
                 self._session_clients[sid].discard(client_id)
                 if not self._session_clients[sid]:
@@ -71,6 +72,13 @@ class ConnectionManager:
     async def bind_session(self, client_id: str, session_id: str) -> None:
         """Associate an existing connected client with a session ID."""
         async with self._lock:
+            previous = self._client_sessions.get(client_id)
+            if previous and previous != session_id:
+                clients = self._session_clients.get(previous)
+                if clients is not None:
+                    clients.discard(client_id)
+                    if not clients:
+                        self._session_clients.pop(previous, None)
             self._client_sessions[client_id] = session_id
             if session_id not in self._session_clients:
                 self._session_clients[session_id] = set()
@@ -111,6 +119,10 @@ class ConnectionManager:
     def is_connected(self, client_id: str) -> bool:
         """Check if client is currently connected."""
         return client_id in self._active_connections
+
+    def has_other_session_clients(self, session_id: str, client_id: str) -> bool:
+        """Return whether another connection is bound to this session."""
+        return bool(self._session_clients.get(session_id, set()) - {client_id})
 
     @property
     def total_active(self) -> int:

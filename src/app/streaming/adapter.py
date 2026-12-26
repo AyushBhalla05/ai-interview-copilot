@@ -304,7 +304,7 @@ class RealtimePipelineAdapter:
     async def handle_disconnect(self, client_id: str, session_id: str | None = None) -> None:
         """Clean up resources when client disconnects."""
         sid = session_id or self.manager.get_client_session(client_id)
-        if sid:
+        if sid and not self.manager.has_other_session_clients(sid, client_id):
             await self.stop_loopback_for_session(sid)
 
     async def handle_connect(

@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from src.app.api.router import api_router
-from src.app.config.settings import Settings, get_settings
+from src.app.config.settings import LOCAL_FRONTEND_ORIGINS, Settings, get_settings
 from src.app.logging.logger import get_logger, setup_logging
 
 logger = get_logger("app.main")
@@ -43,8 +43,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Attach CORS middleware
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
+        allow_origins=list(LOCAL_FRONTEND_ORIGINS),
+        allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
     )

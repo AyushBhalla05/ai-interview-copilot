@@ -152,7 +152,9 @@ def test_validate_input_device() -> None:
 async def test_microphone_source_error_handling() -> None:
     """Verify MicrophoneAudioSource transitions to ERROR state upon driver error."""
     mic = MicrophoneAudioSource(device_index=99999)  # Non-existent device index
-    with patch("sounddevice.RawInputStream", side_effect=RuntimeError("Device unavailable")):
+    fake_sd = MagicMock()
+    fake_sd.RawInputStream.side_effect = RuntimeError("Device unavailable")
+    with patch.dict("sys.modules", {"sounddevice": fake_sd}):
         with pytest.raises(RuntimeError, match="Microphone capture failed"):
             await mic.start()
         assert mic.state == AudioLifecycleState.ERROR
@@ -167,7 +169,9 @@ async def test_microphone_source_mock_stream() -> None:
     )
     mock_stream = MagicMock()
 
-    with patch("sounddevice.RawInputStream", return_value=mock_stream):
+    fake_sd = MagicMock()
+    fake_sd.RawInputStream.return_value = mock_stream
+    with patch.dict("sys.modules", {"sounddevice": fake_sd}):
         await mic.start()
         assert mic.state == AudioLifecycleState.RUNNING
 
@@ -195,6 +199,10 @@ async def test_microphone_source_mock_stream() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.skipif(
+    __import__("os").environ.get("RUN_WASAPI_HARDWARE_TESTS") != "1",
+    reason="Requires Windows and a working WASAPI loopback device",
+)
 async def test_wasapi_loopback_audio_source_lifecycle() -> None:
     """Verify WasapiLoopbackAudioSource initialization, start, and stop lifecycle."""
     from src.app.audio.loopback import WasapiLoopbackAudioSource
