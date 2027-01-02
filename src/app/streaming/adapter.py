@@ -41,6 +41,31 @@ from src.app.streaming.types import (
 
 logger = get_logger("streaming.adapter")
 
+def _load_instant_answers() -> list[tuple[re.Pattern[str], str]]:
+    """Load fixed instant Q&A regex patterns from local candidate_profile.json (if present)."""
+    import json as _json
+    from pathlib import Path as _Path
+
+    prof = _Path(__file__).resolve().parents[3] / "data" / "candidate_profile.json"
+    if not prof.exists():
+        logger.warning("candidate_profile.json not found at %s", prof)
+        return []
+    try:
+        raw = _json.loads(prof.read_text(encoding="utf-8-sig"))
+        out: list[tuple[re.Pattern[str], str]] = []
+        for item in raw.get("instant_answers", []):
+            pat, ans = item.get("pattern", ""), item.get("answer", "")
+            if pat and ans:
+                out.append((re.compile(pat, re.IGNORECASE), ans))
+        logger.info("Loaded %d instant answers from data/candidate_profile.json", len(out))
+        return out
+    except Exception as exc:
+        logger.warning("Failed to load candidate_profile.json: %s", exc)
+        return []
+
+
+_INSTANT_ANSWERS = _load_instant_answers()
+
 
 class RealtimePipelineAdapter:
     """Orchestrates incoming client WebSocket actions and routes domain pipeline events."""
@@ -179,20 +204,12 @@ class RealtimePipelineAdapter:
             self._last_processed_times[session_id] = now
             logger.info("Live speech recognized for session=%s: '%s'", session_id, clean_text)
 
-            # 0ms Instant Fast-Path for common intro / audio-check / greeting prompts
-            import re as _re
-            _low = clean_text.lower()
+            # 0ms Instant Fast-Path (loaded from fixed data/candidate_profile.json)
             _instant_reply = None
-            if _re.search(r"\b(can you hear me|am i audible|are you audible|awaz aa rahi|aawaz aa rahi)\b", _low):
-                _instant_reply = "Yes, I can hear you loud and clear?ready whenever you are!"
-            elif _re.search(r"\b(can you see my screen|screen visible|screen dikh rahi)\b", _low):
-                _instant_reply = "Yes, I can see your screen clearly."
-            elif _re.search(r"\b(what is your name|whats your name|what's your name|your good name|aapka naam)\b", _low):
-                _instant_reply = "My name is Ayush."
-            elif _re.search(r"\b(how are you|how are you doing|kaise ho)\b", _low):
-                _instant_reply = "I'm doing great, thank you for asking! Ready to get started."
-            elif _re.fullmatch(r"(hi|hello|hey|good morning|good afternoon|good evening|namaste)[!.?, ]*", _low):
-                _instant_reply = "Hello! Thank you for having me today."
+            for _pat, _ans in _INSTANT_ANSWERS:
+                if _pat.search(clean_text):
+                    _instant_reply = _ans
+                    break
 
             if _instant_reply:
                 self.cancel_session(session_id)

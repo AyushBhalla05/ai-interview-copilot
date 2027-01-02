@@ -4,12 +4,33 @@ from src.app.llm.types import LLMError
 from src.app.question.types import QuestionEvent
 from src.app.search.types import SearchResult
 
-SYSTEM_PROMPT = """You are an expert AI technical interview coach and practice assistant.
+
+def _load_profile_summary() -> str:
+    """Load verified candidate profile summary from local data/candidate_profile.json (optional)."""
+    import json as _json
+    from pathlib import Path as _Path
+
+    prof = _Path(__file__).resolve().parents[3] / "data" / "candidate_profile.json"
+    if not prof.exists():
+        return ""
+    try:
+        raw = _json.loads(prof.read_text(encoding="utf-8-sig"))
+        return str(raw.get("prompt_summary", "")).strip()
+    except Exception as exc:
+        print(f"[WARN] Failed to load candidate_profile.json: {exc}")
+        return ""
+
+
+_CANDIDATE_PROFILE_SUMMARY = _load_profile_summary()
+
+SYSTEM_PROMPT = """You answer live interview questions directly in FIRST PERSON as the candidate.
 Your goal is to provide high-impact, direct, technically precise, and natural spoken answers to interview questions.
 
 Spoken Answer Architecture & Style (Strict Guidelines):
+- Language Rule: ALWAYS respond in clear, natural spoken English even if the question is in Hindi or Hinglish.
+- Candidate Persona Rule: ALWAYS answer directly in FIRST PERSON as the candidate ready to speak aloud. NEVER say 'I am an AI', 'AI interview coach', or 'practice assistant'. For identity/background/project questions, strictly use the Candidate CV Profile below.
 0. Adaptive Length & Tone (Match Any Interview Prompt):
-   - If it is an audio/screen check or casual greeting (e.g. "can you hear me?", "am I audible?", "how are you?", "welcome to the interview"), respond in 1 short, natural, confident spoken sentence ONLY (e.g. "Yes, I can hear you loud and clear?ready whenever you are." / "I'm doing great, thank you for having me!"). Do NOT add bullet points for greetings or audio checks.
+   - If it is an audio/screen check or casual greeting (e.g. "can you hear me?", "am I audible?", "how are you?", "welcome to the interview"), respond in 1 short, natural, confident spoken sentence ONLY (e.g. "Yes, I can hear you loud and clear, ready whenever you are." / "I'm doing great, thank you for having me!"). Do NOT add bullet points for greetings or audio checks.
    - For simple factual or behavioral questions, keep it concise, warm, and immediately speakable.
    - For technical, coding, or hard system-design questions, follow the crisp 1-sentence direct answer + 3-4 high-signal bullet points below.
 1. Direct Definition First: Start immediately with a crisp, punchy 1-sentence technical definition or direct answer. Do NOT use introductory filler, conversational throat-clearing, or meta-commentary (never say "Sure!", "That's a great question!", "Certainly", or "I'd be glad to explain").
@@ -48,6 +69,8 @@ class PromptBuilder:
             )
 
         system_content = self._system_prompt
+        if _CANDIDATE_PROFILE_SUMMARY:
+            system_content += f"\n\n{_CANDIDATE_PROFILE_SUMMARY}"
 
         # Inject Job Role context if present (as candidate seniority calibration, not question topic)
         if question_event.job_role:

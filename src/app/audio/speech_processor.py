@@ -57,14 +57,14 @@ def _get_whisper_model():
         try:
             from faster_whisper import WhisperModel
 
-            model_size = os.environ.get("WHISPER_MODEL_SIZE", "base.en")
+            model_size = os.environ.get("WHISPER_MODEL_SIZE", "small")
             # Try RTX 3050 GPU (CUDA float16 / int8_float16) first
             for dev, compute in [("cuda", "int8_float16"), ("cuda", "float16"), ("cpu", "int8")]:
                 try:
                     t0 = time.perf_counter()
                     m = WhisperModel(model_size, device=dev, compute_type=compute)
                     # Quick 0.1s warmup to verify CUDA kernels actually work
-                    list(m.transcribe(np.zeros(1600, dtype=np.float32), language="en", beam_size=1)[0])
+                    list(m.transcribe(np.zeros(1600, dtype=np.float32), task="translate", beam_size=1)[0])
                     _WHISPER_MODEL = m
                     _WHISPER_DEVICE = f"{dev}/{compute}"
                     logger.info(
@@ -170,21 +170,62 @@ class LiveSessionSpeechRecognizer:
             try:
                 t0 = time.perf_counter()
                 audio_f32 = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
-                lang_code = "hi" if (language or "").lower().startswith("hi") else "en"
-                segments, _ = model.transcribe(
+                lang_code = "hi" if (language or "").lower().startswith("hi") else None  # auto-detect HI/EN
+                # Avoid English TECH_PROMPT here: it biases short Hindi audio into phonetic English gibberish
+                segments, info = model.transcribe(
                     audio_f32,
                     language=lang_code,
-                    beam_size=1,
+                    task="translate",
+                    beam_size=3,
                     best_of=1,
                     temperature=0.0,
                     vad_filter=True,
                     vad_parameters={"min_silence_duration_ms": 250},
-                    initial_prompt=TECH_PROMPT if lang_code == "en" else None,
+                    initial_prompt=None,
                     condition_on_previous_text=False,
                 )
+                detected_lang = getattr(info, "language", "?")
+                detected_prob = float(getattr(info, "language_probability", 0.0))
+                probs = dict(getattr(info, "all_language_probs", None) or [])
+                hi_prob = float(probs.get("hi", 0.0)) + float(probs.get("ur", 0.0))
                 text = " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()
+
+                # Retry forced Hindi -> English if short Hindi audio was misdetected as a sibling language or low-conf EN
+                if lang_code is None and (
+                    detected_lang in ("ur", "mr", "pa", "ne", "sd", "gu", "bn")
+                    or (detected_lang == "en" and detected_prob < 0.70 and hi_prob >= 0.10)
+                    or (detected_lang not in ("en", "hi") and hi_prob >= 0.15)
+                ):
+                    segments_hi, _ = model.transcribe(
+                        audio_f32,
+                        language="hi",
+                        task="translate",
+                        beam_size=3,
+                        best_of=1,
+                        temperature=0.0,
+                        vad_filter=True,
+                        vad_parameters={"min_silence_duration_ms": 250},
+                        initial_prompt=None,
+                        condition_on_previous_text=False,
+                    )
+                    text_hi = " ".join(seg.text.strip() for seg in segments_hi if seg.text.strip()).strip()
+                    if text_hi:
+                        text = text_hi
+                        detected_lang = f"{detected_lang}({detected_prob:.2f})->hi"
+                        detected_prob = 1.0
+
                 dt_ms = (time.perf_counter() - t0) * 1000
-                logger.info("Whisper (%s) STT in %.0fms: %r", _WHISPER_DEVICE, dt_ms, text)
+                model_size = os.environ.get("WHISPER_MODEL_SIZE", "small")
+                logger.info(
+                    "Whisper (%s/%s) [%s %.2f | hi+ur=%.2f] STT in %.0fms: %r",
+                    model_size,
+                    _WHISPER_DEVICE,
+                    detected_lang,
+                    detected_prob,
+                    hi_prob,
+                    dt_ms,
+                    text,
+                )
                 return text
             except Exception as exc:
                 logger.warning("faster-whisper transcribe error (%s); trying Google fallback", exc)
